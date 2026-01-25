@@ -1,3 +1,4 @@
+import datetime
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -5,25 +6,6 @@ import os
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.model_selection import train_test_split
 from statsmodels.tsa.stattools import adfuller
-import warnings
-warnings.filterwarnings('ignore')
-
-def clean_stock_data(df):
-    """
-    Handles missing values and duplicates (in case they exist).
-    """
-
-    # Remove duplicates
-    df = df.drop_duplicates(subset=["date"])
-
-    # Fill missing numeric data using forward fill (common for time series)
-    df = df.sort_values(by="date")
-    df = df.ffill()
-
-    df = df.reset_index(drop=True)
-
-    return df
-
 
 def handle_missing_values(df, method='ffill'):
     """
@@ -36,6 +18,11 @@ def handle_missing_values(df, method='ffill'):
     Returns:
         DataFrame with missing values filled
     """
+    # Remove duplicates
+    print(f"Size before removing duplicates: {df.size}")
+    df = df.drop_duplicates(subset=["date"])
+    print(f"Size after removing duplicates: {df.size}")
+
     print(f"Missing values before handling:\n{df.isnull().sum()}")
     
     if method == 'ffill':
@@ -218,22 +205,22 @@ def full_preprocessing_pipeline(df, look_back=30, test_size=0.2, feature_column=
         'df': df,
         'scaled_data': scaled_data,
         'scaler': scaler,
-        'X': X,
-        'Y': Y,
         'trainX': trainX,
         'testX': testX,
         'trainY': trainY,
-        'testY': testY,
-        'is_stationary': is_stationary,
-        'look_back': look_back
+        'testY': testY
     }
 
 
-def download_single_stock(ticker, start_date, end_date, save_csv=False, base_dir="data/stocks", retries=3):
+def download_single_stock(ticker, years_back, save_csv=False, base_dir="data/stocks", retries=3):
     """
     Download and format data for a single stock.
     Returns a clean DataFrame with standardized column names.
     """
+    today = datetime.datetime.today()
+    end_date = today.strftime("%Y-%m-%d")
+    start_date = (today - datetime.timedelta(days=years_back * 365)).strftime("%Y-%m-%d")
+
     os.makedirs(base_dir, exist_ok=True)
 
     for attempt in range(retries):
@@ -245,8 +232,6 @@ def download_single_stock(ticker, start_date, end_date, save_csv=False, base_dir
 
                 df = df[["Date", "Open", "High", "Low", "Close", "Volume"]]
                 df.columns = ["date", "open", "high", "low", "close", "volume"]
-
-                df = clean_stock_data(df)
 
                 if save_csv:
                     csv_path = os.path.join(base_dir, f"{ticker}.csv")
@@ -261,7 +246,7 @@ def download_single_stock(ticker, start_date, end_date, save_csv=False, base_dir
         except Exception as e:
             print(f"Attempt {attempt+1} failed for {ticker}: {e}")
 
-    return pd.DataFrame()
+    return pd.DataFrame(df)
 
 
 def download_multiple_stocks(ticker_list, years_back=5, save_csv=False, base_dir="data/stocks"):
@@ -269,17 +254,15 @@ def download_multiple_stocks(ticker_list, years_back=5, save_csv=False, base_dir
     Downloads data for multiple tickers and returns a combined DataFrame.
     Optionally saves the combined dataset to a CSV file.
     """
-    # end_date = datetime.today().strftime("%Y-%m-%d")
-    # start_date = (datetime.today() - timedelta(days=years_back * 365)).strftime("%Y-%m-%d")
-
-    end_date = "2025-11-01"
-    start_date = "2020-11-01"
+    multiple_data = {}          # Save all the extracted DataFrames in a dictionary
 
     os.makedirs(base_dir, exist_ok=True)
 
     for ticker in ticker_list:
         print(f"Downloading {ticker} ...")
-        download_single_stock(ticker, start_date, end_date, save_csv, base_dir)
+        multiple_data[ticker] = download_single_stock(ticker, years_back, save_csv, base_dir)
+    
+    return multiple_data
 
 if __name__ == "__main__":
     # Example usage for data collection and preprocessing
@@ -287,12 +270,12 @@ if __name__ == "__main__":
     
     # Download stock data
     print("DOWNLOADING STOCK DATA")
-    download_multiple_stocks(tickers, years_back=3, save_csv=True)
+    multiple_data = download_multiple_stocks(tickers, years_back=3, save_csv=True)
     
     # Load and preprocess AAPL data as example
     print("PREPROCESSING AAPL STOCK DATA")
     
-    aapl_df = pd.read_csv("data/stocks/AAPL.csv")
+    aapl_df = multiple_data["AAPL"]
     print(f"Original data shape: {aapl_df.shape}")
     print(f"First few rows:\n{aapl_df.head()}\n")
     
@@ -312,7 +295,6 @@ if __name__ == "__main__":
     testX = preprocessing_results['testX']
     trainY = preprocessing_results['trainY']
     testY = preprocessing_results['testY']
-    is_stationary = preprocessing_results['is_stationary']
     
     print(f"Processed data ready for LSTM model training!")
     print(f"Training features shape: {trainX.shape}")
